@@ -1,0 +1,11 @@
+{
+  "name": "dev-tools",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Small, dependency-free command line tools for Node and React projects",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "bin": { "envcheck": "tools/envcheck/cli.js" },
+  "scripts": { "test": "node --test" },
+  "license": "MIT"
+}
