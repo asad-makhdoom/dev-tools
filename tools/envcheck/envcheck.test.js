@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { check, findUsages, isClientFile, parseEnvNames } from './index.js';
+import { blankComments, check, findUsages, isClientFile, parseEnvNames } from './index.js';
 
 const CLI = fileURLToPath(new URL('./cli.js', import.meta.url));
 const names = (source) => findUsages(source).map((u) => u.name);
@@ -32,6 +32,31 @@ test('finds destructured variables with aliases and defaults', () => {
 
 test('skips commented-out lines and keeps line numbers', () => {
   assert.deepEqual(findUsages('// process.env.OLD\n\nprocess.env.NEW'), [{ name: 'NEW', line: 3 }]);
+});
+
+test('skips trailing, block and JSX comments', () => {
+  assert.deepEqual(names('go(); // was process.env.OLD\n/*\nprocess.env.OLD\n*/'), []);
+  assert.deepEqual(names('<p>{/* process.env.OLD */}</p>'), []);
+});
+
+test('finds variables next to comments', () => {
+  assert.deepEqual(names('const {\n  A, // the port\n  /* url */ B,\n} = process.env;'), ['A', 'B']);
+  assert.deepEqual(names('/* istanbul ignore next */ process.env.A'), ['A']);
+  assert.deepEqual(names('const n = 2\n  * process.env.A;'), ['A']);
+});
+
+test('does not mistake strings, templates, regexes or JSX text for comments', () => {
+  for (const source of [
+    `const a = "//cdn", b = '/*', c = 'it\\'s //'; process.env.A`,
+    '`//\${x ? `//\${{ y }.y}` : "//"}//\${process.env.A}`',
+    's.replace(/^https?:\\/\\//, process.env.A)',
+    'x = /[/*"]/.test(y) || process.env.A',
+    "<p>Don't see https://example.com <br /> {process.env.A}</p>",
+    'a / 2 / process.env.A',
+  ]) {
+    assert.equal(blankComments(source), source);
+    assert.deepEqual(names(source), ['A'], source);
+  }
 });
 
 test('parses names from env files', () => {

@@ -29,5 +29,6 @@ It exits with 0 when there are no problems, 1 when there are and 2 when it could
 ## Limits
 
 - It matches text patterns and doesn't parse the code. Names built at runtime, such as `process.env[key]`, are not detected.
+- Variables in JavaScript comments are skipped. HTML comments in `.vue` and `.svelte` files are not.
 - Client components are recognised by their own `'use client'` line. A file that is only imported by one is not flagged.
 - Values in env files are never printed.

@@ -9,14 +9,72 @@ const ENV = '(?:process\\.env|import\\.meta\\.env)';
 // Set by Node, Next.js or Vite, so they don't belong in .env.example.
 const BUILT_IN = new Set(['NODE_ENV', 'NEXT_RUNTIME', 'MODE', 'DEV', 'PROD', 'SSR', 'BASE_URL']);
 
-/** Blank out comment-only lines, keeping line numbers intact. */
-function dropCommentLines(source) {
-  return source.replace(/^[ \t]*(\/\/|\/\*|\*).*$/gm, (line) => ' '.repeat(line.length));
+const COMMENT = /\/\/.*|\/\*[\s\S]*?\*\//y;
+const STRING = /'(?:\\[\s\S]|[^'\\\n])*'|"(?:\\[\s\S]|[^"\\\n])*"/y;
+const REGEX = /\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+\//y;
+// A slash after one of these starts a regex; anywhere else it divides or closes a JSX tag.
+const BEFORE_REGEX = /(?:^|[(,=:[!&|?{;+*%~^-]|=>|\b(?:return|typeof|case|in|of|void|delete|throw|await|yield))\s*$/;
+
+/** Blank out comments, keeping every other character at the same position. */
+export function blankComments(source) {
+  let out = '';
+  let i = 0;
+  let inTemplate = false;
+  // One entry per open template expression: how many braces are open inside it.
+  const expressions = [];
+
+  const match = (pattern) => {
+    pattern.lastIndex = i;
+    return pattern.exec(source)?.[0];
+  };
+  const keep = (text) => {
+    out += text;
+    i += text.length;
+  };
+
+  while (i < source.length) {
+    const char = source[i];
+    if (inTemplate) {
+      if (char === '\\') {
+        keep(source.slice(i, i + 2));
+      } else if (source.startsWith('${', i)) {
+        expressions.push(0);
+        inTemplate = false;
+        keep('${');
+      } else {
+        if (char === '`') inTemplate = false;
+        keep(char);
+      }
+    } else if (char === '/') {
+      // The colon check keeps URLs in JSX text, such as <p>https://example.com</p>.
+      const isUrl = source[i + 1] === '/' && source[i - 1] === ':';
+      const comment = isUrl ? undefined : match(COMMENT);
+      if (comment) {
+        out += comment.replace(/[^\r\n]/g, ' ');
+        i += comment.length;
+      } else {
+        keep((!isUrl && BEFORE_REGEX.test(out.slice(-200)) && match(REGEX)) || (isUrl ? '//' : char));
+      }
+    } else if (char === "'" || char === '"') {
+      keep(match(STRING) ?? char); // a lone quote is an apostrophe in JSX text
+    } else {
+      if (char === '`') {
+        inTemplate = true;
+      } else if (expressions.length && char === '{') {
+        expressions[expressions.length - 1]++;
+      } else if (expressions.length && char === '}' && expressions[expressions.length - 1]-- === 0) {
+        expressions.pop();
+        inTemplate = true;
+      }
+      keep(char);
+    }
+  }
+  return out;
 }
 
 /** Find environment variables read in a piece of source code. */
 export function findUsages(source) {
-  const code = dropCommentLines(source);
+  const code = blankComments(source);
   const usages = [];
   const add = (name, index) =>
     usages.push({ name, line: code.slice(0, index).split('\n').length });
