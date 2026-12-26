@@ -72,6 +72,70 @@ export function blankComments(source) {
   return out;
 }
 
+/**
+ * Index of the first character in `stops` that isn't nested in brackets, a string
+ * or a template, or of the bracket that closes the surrounding code.
+ */
+function skipTo(code, start, stops, open = '([{', close = ')]}') {
+  let depth = 0;
+  let i = start;
+  while (i < code.length) {
+    const char = code[i];
+    if (depth === 0 && (stops.includes(char) || close.includes(char))) return i;
+    if (open.includes(char)) depth++;
+    else if (close.includes(char)) depth--;
+    if (char === '`') {
+      i++;
+      while (i < code.length && code[i] !== '`') {
+        if (code.startsWith('${', i)) i = skipTo(code, i + 2, '');
+        else if (code[i] === '\\') i++;
+        i++;
+      }
+    } else if (char === "'" || char === '"') {
+      STRING.lastIndex = i;
+      i += (STRING.exec(code)?.[0].length ?? 1) - 1;
+    }
+    i++;
+  }
+  return i;
+}
+
+function skipSpace(code, i) {
+  while (/\s/.test(code[i] ?? '')) i++;
+  return i;
+}
+
+const PATTERN_START = /(?:\b(?:const|let|var)|[(,])\s*\{/g;
+const PATTERN_KEY = new RegExp(`\\s*(?:\\.\\.\\.\\s*${NAME}|(['"]?)(${NAME})\\1)\\s*(?=[,:=}])`, 'y');
+const FROM_ENV = new RegExp(`=\\s*${ENV}(?![\\w$.?\\[])`, 'y');
+
+/** Find names in patterns like const { PORT, DB_URL: url, HOST = 'localhost' }: Env = process.env */
+function destructuredNames(code) {
+  const found = [];
+  for (const start of code.matchAll(PATTERN_START)) {
+    const names = [];
+    let i = start.index + start[0].length;
+    for (;;) {
+      PATTERN_KEY.lastIndex = i;
+      const key = PATTERN_KEY.exec(code);
+      if (!key) break;
+      if (key[2]) names.push({ name: key[2], index: i + key[0].indexOf(key[2]) });
+      i = skipTo(code, i + key[0].length, ',');
+      if (code[i] !== ',') break;
+      i++;
+    }
+    i = skipSpace(code, i);
+    if (code[i] !== '}') continue;
+
+    // Step over a TypeScript annotation, where < and > are brackets too.
+    i = skipSpace(code, i + 1);
+    if (code[i] === ':') i = skipTo(code, i + 1, '=,;', '([{<', ')]}>');
+    FROM_ENV.lastIndex = i;
+    if (FROM_ENV.test(code)) found.push(...names);
+  }
+  return found;
+}
+
 /** Find environment variables read in a piece of source code. */
 export function findUsages(source) {
   const code = blankComments(source);
@@ -83,13 +147,7 @@ export function findUsages(source) {
   for (const m of code.matchAll(new RegExp(`${ENV}(?:\\?\\.)?\\[\\s*(['"\`])(${NAME})\\1\\s*\\]`, 'g'))) {
     add(m[2], m.index);
   }
-  // const { PORT, DB_URL: url, HOST = 'localhost' } = process.env
-  for (const m of code.matchAll(new RegExp(`\\{([^{}]*)\\}\\s*=\\s*${ENV}(?![\\w$.?\\[])`, 'g'))) {
-    for (const part of m[1].split(',')) {
-      const name = part.trim().match(new RegExp(`^(${NAME})\\s*(?:[:=]|$)`))?.[1];
-      if (name) add(name, m.index + m[0].indexOf(name));
-    }
-  }
+  for (const { name, index } of destructuredNames(code)) add(name, index);
   return usages;
 }
 

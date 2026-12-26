@@ -30,6 +30,39 @@ test('finds destructured variables with aliases and defaults', () => {
   assert.deepEqual(names('const { length } = process.env.LIST'), ['LIST']);
 });
 
+test('finds destructured variables around complex defaults', () => {
+  for (const value of [`'{}'`, `'a,X,b'`, '`http://${h({ X: 1 })}/}`', 'pick({ X: 1 }, X)', '[X, X]']) {
+    const source = `const { A = ${value}, B } = process.env;`;
+    assert.deepEqual(names(source), ['A', 'B'], source);
+  }
+  assert.deepEqual(names(`const { 'A': a, "B": b } = process.env`), ['A', 'B']);
+});
+
+test('finds destructured variables with a TypeScript annotation', () => {
+  for (const type of ['NodeJS.ProcessEnv', `Record<'A' | 'B', string>`, '{ A?: string; B?: string }']) {
+    assert.deepEqual(names(`const { A, B }: ${type} = process.env;`), ['A', 'B'], type);
+    assert.deepEqual(names(`function f({ A, B }: ${type} = process.env) {}`), ['A', 'B'], type);
+  }
+});
+
+test('ignores braces that are not destructuring the environment', () => {
+  for (const source of [
+    'function f({ X }: Props, env = process.env) {}',
+    'const x = c ? { X: 1 } : other\nenv = process.env',
+    'const { X } = config;\nconst env = process.env;',
+    'go({ X: 1 }); env = process.env',
+  ]) {
+    assert.deepEqual(names(source), [], source);
+  }
+});
+
+test('gives each destructured variable its own line', () => {
+  assert.deepEqual(findUsages('const {\n  PORTAL,\n  PORT,\n} = process.env;'), [
+    { name: 'PORTAL', line: 2 },
+    { name: 'PORT', line: 3 },
+  ]);
+});
+
 test('skips commented-out lines and keeps line numbers', () => {
   assert.deepEqual(findUsages('// process.env.OLD\n\nprocess.env.NEW'), [{ name: 'NEW', line: 3 }]);
 });
