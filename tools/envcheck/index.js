@@ -1,5 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { createResolver, findImports } from './imports.js';
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'coverage']);
 const SOURCE_FILE = /\.(js|jsx|ts|tsx|mjs|cjs|mts|cts|vue|svelte)$/;
@@ -151,9 +152,35 @@ export function findUsages(source) {
   return usages;
 }
 
-/** True when a file opens with the 'use client' directive (comments may come first). */
+/** The 'use client' or 'use server' directive a file opens with (comments may come first). */
+function directive(source) {
+  return source.match(/^\uFEFF?(?:\s|\/\/.*|\/\*[\s\S]*?\*\/)*(['"])use (client|server)\1/)?.[2];
+}
+
+/** True when a file opens with the 'use client' directive. */
 export function isClientFile(source) {
-  return /^\uFEFF?(?:\s|\/\/.*|\/\*[\s\S]*?\*\/)*(['"])use client\1/.test(source);
+  return directive(source) === 'client';
+}
+
+/**
+ * Map every file that ends up in the browser to the 'use client' file that brings it in.
+ * `sources` maps absolute paths to source code.
+ */
+async function browserFiles(root, sources) {
+  const clients = [...sources.keys()].filter((file) => isClientFile(sources.get(file))).sort();
+  const reached = new Map(clients.map((file) => [file, file]));
+  const resolve = createResolver(root, sources);
+  // A Map also visits the entries added while it is being looped over.
+  for (const [file, client] of reached) {
+    for (const specifier of findImports(sources.get(file))) {
+      const target = await resolve(specifier, file);
+      // Server actions stay on the server; the browser only gets a reference to them.
+      if (target && !reached.has(target) && directive(sources.get(target)) !== 'server') {
+        reached.set(target, client);
+      }
+    }
+  }
+  return reached;
 }
 
 /** Read variable names (never values) from the text of a .env file. */
@@ -184,16 +211,22 @@ export async function check(dir, { example = '.env.example', ignore = [] } = {})
   const used = new Map();
   const notPublic = [];
 
-  for await (const file of sourceFiles(dir)) {
-    const source = await readFile(file, 'utf8');
-    const client = isClientFile(source);
+  const root = path.resolve(dir);
+  const sources = new Map();
+  for await (const file of sourceFiles(root)) sources.set(file, await readFile(file, 'utf8'));
+  const inBrowser = await browserFiles(root, sources);
+
+  for (const [file, source] of sources) {
+    const client = inBrowser.get(file);
     for (const { name, line } of findUsages(source)) {
       if (ignored.has(name)) continue;
-      const location = `${path.relative(dir, file)}:${line}`;
+      const location = `${path.relative(root, file)}:${line}`;
       if (!used.has(name)) used.set(name, []);
       used.get(name).push(location);
       // Next.js leaves these undefined in the browser.
-      if (client && !name.startsWith('NEXT_PUBLIC_')) notPublic.push({ name, location });
+      if (client && !name.startsWith('NEXT_PUBLIC_')) {
+        notPublic.push({ name, location, ...(client !== file && { usedBy: path.relative(root, client) }) });
+      }
     }
   }
 

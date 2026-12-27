@@ -5,7 +5,8 @@ import { check } from './index.js';
 const HELP = `Usage: envcheck [dir] [options]
 
 Finds environment variables your code reads but .env.example doesn't list,
-and server-only variables read in Next.js 'use client' files.
+and server-only variables read in Next.js 'use client' files
+or in the files they import.
 
 Options:
   --example <file>  example file, relative to dir (default: .env.example)
@@ -43,8 +44,10 @@ try {
       for (const { name, locations } of missing) console.log(`  ${name}  (${locations.join(', ')})`);
       if (unused.length) console.log('Listed but never read:');
       for (const name of unused) console.log(`  ${name}`);
-      if (notPublic.length) console.log("Read in a 'use client' file without NEXT_PUBLIC_ (undefined in the browser):");
-      for (const { name, location } of notPublic) console.log(`  ${name}  (${location})`);
+      if (notPublic.length) console.log("Read in client code without NEXT_PUBLIC_ (undefined in the browser):");
+      for (const { name, location, usedBy } of notPublic) {
+        console.log(`  ${name}  (${location}${usedBy ? `, used by ${usedBy}` : ''})`);
+      }
       if (!missing.length && !unused.length && !notPublic.length) console.log('Everything is in sync.');
     }
     if (missing.length || notPublic.length || (values.strict && unused.length)) process.exitCode = 1;

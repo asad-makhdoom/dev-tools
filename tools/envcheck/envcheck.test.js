@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { blankComments, check, findUsages, isClientFile, parseEnvNames } from './index.js';
+import { findImports } from './imports.js';
 
 const CLI = fileURLToPath(new URL('./cli.js', import.meta.url));
 const names = (source) => findUsages(source).map((u) => u.name);
@@ -123,6 +124,63 @@ test('flags server-only variables in Next.js client files', async (t) => {
   const { missing, unused, notPublic } = await check(dir);
   assert.deepEqual([missing, unused], [[], []]);
   assert.deepEqual(notPublic, [{ name: 'API_KEY', location: `${path.join('app', 'form.tsx')}:3` }]);
+});
+
+test('finds imports, leaving out type-only ones', () => {
+  const source = `import a, { type T } from './a';
+import {\n  b,\n} from "./b";
+import './c';
+export * from './d';
+const e = await import('./e'), f = require('./f');
+import type from './g';
+// import './no1';
+import type { X } from './no2';
+import type Y from './no3';
+import { type Z, type W } from './no4';
+export type { V } from './no5';
+let t: typeof import('./no6');`;
+  assert.deepEqual(findImports(source).sort(), ['./a', './b', './c', './d', './e', './f', './g']);
+  assert.deepEqual(findImports(`export type { V }\nimport b from './b'`), ['./b']);
+});
+
+test('follows imports from client files', async (t) => {
+  const dir = await project(t, {
+    '.env.example': 'A=\nB=\nC=\nD=\nE=\n',
+    'app/form.tsx': `'use client';\nimport { a } from '../lib/a.js';\nimport { save } from './actions';\nimport type { E } from '../lib/e';`,
+    'app/actions.ts': `'use server';\nimport '../lib/d';\nprocess.env.C;`,
+    'app/page.tsx': `import '../lib/d';`,
+    'lib/a.ts': `import './b';\nprocess.env.A;`,
+    'lib/b/index.ts': `import '../a';\nprocess.env.B;`,
+    'lib/d.ts': 'process.env.D;',
+    'lib/e.ts': 'process.env.E;',
+  });
+  const usedBy = path.join('app', 'form.tsx');
+  assert.deepEqual((await check(dir)).notPublic, [
+    { name: 'A', location: `${path.join('lib', 'a.ts')}:2`, usedBy },
+    { name: 'B', location: `${path.join('lib', 'b', 'index.ts')}:2`, usedBy },
+  ]);
+});
+
+test('follows tsconfig path aliases and baseUrl', async (t) => {
+  const flagged = async (config, specifier) => {
+    const dir = await project(t, {
+      '.env.example': 'A=\n',
+      'web/tsconfig.json': config,
+      'web/app/form.tsx': `'use client';\nimport '${specifier}';`,
+      'web/src/lib/a.ts': 'process.env.A;',
+    });
+    return (await check(dir)).notPublic.length === 1;
+  };
+  const alias = `{
+    // comments and trailing commas are allowed
+    "compilerOptions": { "paths": { "@/*": ["./src/*"], "@/x/*": ["./other/*"], "config": ["./src/lib/a.ts"], }, },
+  }`;
+  assert.ok(await flagged(alias, '@/lib/a'));
+  assert.ok(await flagged(alias, 'config'));
+  assert.ok(!(await flagged(alias, '@/x/lib/a')));
+  assert.ok(await flagged('{ "compilerOptions": { "baseUrl": "src" } }', 'lib/a'));
+  assert.ok(!(await flagged('{}', 'lib/a')));
+  assert.ok(!(await flagged('not json', '@/lib/a')));
 });
 
 test('CLI exit codes', async (t) => {

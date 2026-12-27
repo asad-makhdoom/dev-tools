@@ -4,7 +4,7 @@ Keeps `.env.example` honest. It scans a project's source and reports:
 
 - **missing**: variables the code reads but the example file doesn't list
 - **unused**: variables the example lists but nothing reads
-- **not public**: variables without the `NEXT_PUBLIC_` prefix read in a Next.js `'use client'` file, where they are `undefined` in the browser
+- **not public**: variables without the `NEXT_PUBLIC_` prefix read in a Next.js `'use client'` file or a file it imports, where they are `undefined` in the browser
 
 ```sh
 node tools/envcheck/cli.js ../my-app
@@ -13,8 +13,9 @@ node tools/envcheck/cli.js ../my-app
 ```
 Missing from the example file:
   DATABASE_URL  (lib/db.ts:4)
-Read in a 'use client' file without NEXT_PUBLIC_ (undefined in the browser):
+Read in client code without NEXT_PUBLIC_ (undefined in the browser):
   API_URL  (app/contact/form.tsx:12)
+  API_KEY  (lib/api.ts:3, used by app/contact/form.tsx)
 ```
 
 | Option | Meaning |
@@ -30,5 +31,7 @@ It exits with 0 when there are no problems, 1 when there are and 2 when it could
 
 - It matches text patterns and doesn't parse the code. Names built at runtime, such as `process.env[key]`, are not detected.
 - Variables in JavaScript comments are skipped. HTML comments in `.vue` and `.svelte` files are not.
-- Client components are recognised by their own `'use client'` line. A file that is only imported by one is not flagged.
+- Client code is every file with a `'use client'` line plus what those files import, directly or through other files. Type-only imports and `'use server'` files are left out.
+- Imports are followed when they are relative or use `paths` or `baseUrl` from the nearest `tsconfig.json` or `jsconfig.json` inside the project. Settings inherited with `extends` and packages, including workspace packages, are not followed.
+- A shared file is flagged even if the client only uses an export that doesn't read the variable. Move server-only code to its own file, or use `--ignore`.
 - Values in env files are never printed.

@@ -6,7 +6,7 @@ Small command line tools for Next.js, React and Node projects. No dependencies; 
 
 | Tool | What it does |
 | --- | --- |
-| [envcheck](tools/envcheck) | Finds environment variables missing from `.env.example`, and server-only ones read in client components |
+| [envcheck](tools/envcheck) | Finds environment variables missing from `.env.example`, and server-only ones read in client code |
 
 ## Use
 
