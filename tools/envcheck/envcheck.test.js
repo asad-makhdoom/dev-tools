@@ -97,6 +97,20 @@ test('parses names from env files', () => {
   assert.deepEqual([...parseEnvNames('# X=1\nA=1\r\nexport B = 2\n\nC=')], ['A', 'B', 'C']);
 });
 
+test('does not read names inside multi-line env values', () => {
+  for (const quote of ['"', "'", '`']) {
+    for (const eol of ['\n', '\r\n']) {
+      const text = ['A=' + quote + 'first', 'c2FtcGxl==', `NOT_A_NAME=\\${quote}x`, `last${quote} # note`, 'B=1'].join(eol);
+      assert.deepEqual([...parseEnvNames(text)], ['A', 'B'], JSON.stringify(text));
+    }
+  }
+});
+
+test('an unclosed quote in an env file does not hide later names', () => {
+  assert.deepEqual([...parseEnvNames(`A="open\nB="x"\nC=it's\nD='y' # it's\nE=""\n\n  F=`)], ['A', 'B', 'C', 'D', 'E', 'F']);
+  assert.deepEqual([...parseEnvNames('\uFEFFA=\n"B=1"\nC=2')], ['A', 'C']);
+});
+
 test('reports missing and unused variables, skipping node_modules', async (t) => {
   const dir = await project(t, {
     '.env.example': 'PORT=\nOLD=\n',

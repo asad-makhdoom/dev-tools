@@ -183,14 +183,16 @@ async function browserFiles(root, sources) {
   return reached;
 }
 
+// A quoted value may span lines. Without a closing quote, only its first line is the value.
+const ENV_ENTRY = new RegExp(
+  '^\\s*(?:export[ \\t]+)?([A-Za-z_][\\w.-]*)[ \\t]*=' +
+    `(?:[ \\t]*(?:${["'", '"', '`'].map((q) => `${q}(?:\\\\${q}|[^${q}])*${q}`).join('|')})[ \\t]*(?:#.*)?$)?`,
+  'gm',
+);
+
 /** Read variable names (never values) from the text of a .env file. */
 export function parseEnvNames(text) {
-  const names = new Set();
-  for (const line of text.split(/\r?\n/)) {
-    const name = line.match(/^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=/)?.[1];
-    if (name) names.add(name);
-  }
-  return names;
+  return new Set(Array.from(text.matchAll(ENV_ENTRY), (m) => m[1]));
 }
 
 async function* sourceFiles(dir) {
