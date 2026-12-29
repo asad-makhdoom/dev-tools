@@ -32,6 +32,6 @@ It exits with 0 when there are no problems, 1 when there are and 2 when it could
 - It matches text patterns and doesn't parse the code. Names built at runtime, such as `process.env[key]`, are not detected.
 - Variables in JavaScript comments are skipped. HTML comments in `.vue` and `.svelte` files are not.
 - Client code is every file with a `'use client'` line plus what those files import, directly or through other files. Type-only imports and `'use server'` files are left out.
-- Imports are followed when they are relative or use `paths` or `baseUrl` from the nearest `tsconfig.json` or `jsconfig.json` inside the project. Settings inherited with `extends` and packages, including workspace packages, are not followed.
+- Imports are followed when they are relative or use `paths` or `baseUrl` from the nearest `tsconfig.json` or `jsconfig.json` inside the project, including settings it inherits with `extends` from another file, even one outside the project folder. Configs extended from a package, and imports of packages, including workspace packages, are not followed.
 - A shared file is flagged even if the client only uses an export that doesn't read the variable. Move server-only code to its own file, or use `--ignore`.
 - Values in env files are never printed. A value that spans several lines, such as a private key, has to be in quotes; otherwise its lines are read as separate entries.

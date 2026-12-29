@@ -28,23 +28,65 @@ export function findImports(source) {
   return [...found];
 }
 
+/**
+ * Read the alias settings of a config file, with the ones it inherits through `extends`.
+ * Returns null when the file can't be read. `configDir` is the folder of the config the
+ * project uses, which shared configs can refer to as ${configDir}.
+ */
+async function readConfig(file, configDir, parents = []) {
+  let text;
+  try {
+    text = await readFile(file, 'utf8');
+  } catch {
+    return null;
+  }
+  let config;
+  try {
+    // These files may contain comments and trailing commas.
+    config = JSON.parse(blankComments(text.replace(/^\uFEFF/, '')).replace(/,(\s*[}\]])/g, '$1'));
+  } catch {
+    return {};
+  }
+
+  const dir = path.dirname(file);
+  const settings = {};
+  // With several bases, later ones win. Bases from packages are not followed.
+  for (const base of [config?.extends ?? []].flat()) {
+    if (typeof base !== 'string' || !(/^\.\.?(?:[\\/]|$)/.test(base) || path.isAbsolute(base))) continue;
+    const target = path.resolve(dir, base);
+    const chain = [...parents, file];
+    if (chain.includes(target) || chain.includes(`${target}.json`)) continue;
+    const inherited =
+      (await readConfig(target, configDir, chain)) ??
+      (target.endsWith('.json') ? null : await readConfig(`${target}.json`, configDir, chain));
+    Object.assign(settings, inherited);
+  }
+
+  // Paths are relative to the file they are written in, and `paths` replaces inherited ones as a whole.
+  const { baseUrl, paths } = config?.compilerOptions ?? {};
+  const expand = (value) => value.replace(/^\$\{configDir\}/, () => configDir);
+  if (baseUrl !== undefined) {
+    settings.baseUrl = typeof baseUrl === 'string' ? path.resolve(dir, expand(baseUrl)) : undefined;
+  }
+  if (paths !== undefined) {
+    settings.pathsDir = dir;
+    settings.paths = Object.fromEntries(
+      Object.entries(paths ?? {}).map(([pattern, targets]) => [
+        pattern,
+        [targets].flat().filter((target) => typeof target === 'string').map(expand),
+      ]),
+    );
+  }
+  return settings;
+}
+
 /** Read the import aliases from a folder's tsconfig.json or jsconfig.json, if it has one. */
 async function readAliases(dir) {
   for (const name of ['tsconfig.json', 'jsconfig.json']) {
-    let text;
-    try {
-      text = await readFile(path.join(dir, name), 'utf8');
-    } catch {
-      continue;
-    }
-    try {
-      // These files may contain comments and trailing commas.
-      const json = blankComments(text.replace(/^\uFEFF/, '')).replace(/,(\s*[}\]])/g, '$1');
-      const { baseUrl, paths = {} } = JSON.parse(json).compilerOptions ?? {};
-      return { base: path.resolve(dir, baseUrl ?? '.'), hasBaseUrl: baseUrl !== undefined, paths };
-    } catch {
-      return { base: dir, hasBaseUrl: false, paths: {} };
-    }
+    const config = await readConfig(path.join(dir, name), dir);
+    if (!config) continue;
+    const { baseUrl, paths = {}, pathsDir = dir } = config;
+    return { base: baseUrl ?? pathsDir, hasBaseUrl: baseUrl !== undefined, paths };
   }
   return null;
 }

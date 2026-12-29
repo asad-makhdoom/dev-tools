@@ -195,6 +195,53 @@ test('follows tsconfig path aliases and baseUrl', async (t) => {
   assert.ok(await flagged('{ "compilerOptions": { "baseUrl": "src" } }', 'lib/a'));
   assert.ok(!(await flagged('{}', 'lib/a')));
   assert.ok(!(await flagged('not json', '@/lib/a')));
+  for (const options of ['{ "paths": null }', '{ "baseUrl": 1, "paths": { "@/*": [null] } }']) {
+    assert.ok(!(await flagged(`{ "compilerOptions": ${options} }`, '@/lib/a')), options);
+  }
+});
+
+test('follows aliases inherited through extends', async (t) => {
+  const flagged = async (files) => {
+    const dir = await project(t, {
+      'web/.env.example': 'A=\n',
+      'web/app/form.tsx': `'use client';\nimport '@/a';`,
+      'web/src/a.ts': 'process.env.A;',
+      ...Object.fromEntries(Object.entries(files).map(([name, json]) => [name, JSON.stringify(json)])),
+    });
+    return (await check(path.join(dir, 'web'))).notPublic.length === 1;
+  };
+  const config = (paths, rest) => ({ ...rest, compilerOptions: { paths } });
+  const right = { '@/*': ['./src/*'] };
+  const wrong = { '@/*': ['./other/*'] };
+
+  // Targets are relative to the file that sets them, through any number of files.
+  assert.ok(await flagged({
+    'web/tsconfig.json': { extends: '../config/next' },
+    'config/next.json': { extends: './base.json' },
+    'config/base.json': config({ '@/*': ['../web/src/*'] }),
+  }));
+  assert.ok(await flagged({
+    'web/tsconfig.json': { extends: '../base.json' },
+    'base.json': config({ '@/*': ['${configDir}/src/*'] }),
+  }));
+  // An inherited baseUrl applies to the project's own paths.
+  assert.ok(await flagged({
+    'web/tsconfig.json': config({ '@/*': ['./web/src/*'] }, { extends: '../base.json' }),
+    'base.json': { compilerOptions: { baseUrl: '.' } },
+  }));
+
+  // The project's own paths win over inherited ones, and later bases over earlier ones.
+  const bases = { 'web/right.json': config(right), 'web/wrong.json': config(wrong) };
+  assert.ok(await flagged({ ...bases, 'web/tsconfig.json': config(right, { extends: './wrong.json' }) }));
+  assert.ok(!(await flagged({ ...bases, 'web/tsconfig.json': config(wrong, { extends: './right.json' }) })));
+  assert.ok(await flagged({ ...bases, 'web/tsconfig.json': { extends: ['./wrong.json', './right.json'] } }));
+  assert.ok(!(await flagged({ ...bases, 'web/tsconfig.json': { extends: ['./right.json', './wrong.json'] } })));
+
+  // Bases that are missing, circular or in a package don't get in the way.
+  assert.ok(await flagged({
+    'web/tsconfig.json': config(right, { extends: ['./nope', '@tsconfig/next', './loop'] }),
+    'web/loop.json': { extends: './tsconfig' },
+  }));
 });
 
 test('CLI exit codes', async (t) => {
