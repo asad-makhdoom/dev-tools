@@ -30,6 +30,7 @@ It exits with 0 when there are no problems, 1 when there are and 2 when it could
 ## Limits
 
 - It matches text patterns and doesn't parse the code. Names built at runtime, such as `process.env[key]`, are not detected.
+- Setting or deleting a variable, as in `process.env.TZ = 'UTC'`, doesn't count as reading it. `??=`, `||=` and `+=` do count.
 - Variables in JavaScript comments are skipped. HTML comments in `.vue` and `.svelte` files are not.
 - Client code is every file with a `'use client'` line plus what those files import, directly or through other files. Type-only imports and `'use server'` files are left out.
 - Imports are followed when they are relative or use `paths` or `baseUrl` from the nearest `tsconfig.json` or `jsconfig.json` inside the project, including settings it inherits with `extends` from another file, even one outside the project folder. Configs extended from a package, and imports of packages, including workspace packages, are not followed.

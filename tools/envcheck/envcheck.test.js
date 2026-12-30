@@ -26,6 +26,27 @@ test('finds dot, bracket and Vite access', () => {
   assert.deepEqual(names(`process.env['C']; process.env["D"]`), ['C', 'D']);
 });
 
+test('does not count setting or deleting a variable as reading it', () => {
+  for (const source of [
+    `process.env.A = 'x'`,
+    `process.env['A']='x'`,
+    `process.env.A\n  = 'x'`,
+    'delete process.env.A',
+    'delete process.env["A"]',
+  ]) {
+    assert.deepEqual(names(source), [], source);
+  }
+  assert.deepEqual(names('process.env.A = process.env.B'), ['B']);
+});
+
+test('counts comparisons and compound assignments as reads', () => {
+  for (const operator of ['==', '===', '!==', '??=', '||=', '+=']) {
+    assert.deepEqual(names(`process.env.A ${operator} 'x'`), ['A'], operator);
+    assert.deepEqual(names(`process.env['A'] ${operator} 'x'`), ['A'], operator);
+  }
+  assert.deepEqual(names('delete cache[process.env.A]'), ['A']);
+});
+
 test('finds destructured variables with aliases and defaults', () => {
   assert.deepEqual(names(`const {\n  A,\n  B: b,\n  C = 'x',\n  ...rest\n} = process.env;`), ['A', 'B', 'C']);
   assert.deepEqual(names('const { length } = process.env.LIST'), ['LIST']);

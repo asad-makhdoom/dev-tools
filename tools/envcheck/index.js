@@ -137,6 +137,15 @@ function destructuredNames(code) {
   return found;
 }
 
+// Setting or deleting a variable doesn't read it. Operators like ??= and += do.
+const NOT_DELETED = '(?<!\\bdelete\\s+)';
+const NOT_ASSIGNED = '(?!\\s*=(?!=))';
+const DOT_READ = new RegExp(`${NOT_DELETED}${ENV}\\??\\.(?<name>${NAME})(?![\\w$])${NOT_ASSIGNED}`, 'g');
+const BRACKET_READ = new RegExp(
+  `${NOT_DELETED}${ENV}(?:\\?\\.)?\\[\\s*(['"\`])(?<name>${NAME})\\1\\s*\\]${NOT_ASSIGNED}`,
+  'g',
+);
+
 /** Find environment variables read in a piece of source code. */
 export function findUsages(source) {
   const code = blankComments(source);
@@ -144,9 +153,8 @@ export function findUsages(source) {
   const add = (name, index) =>
     usages.push({ name, line: code.slice(0, index).split('\n').length });
 
-  for (const m of code.matchAll(new RegExp(`${ENV}\\??\\.(${NAME})`, 'g'))) add(m[1], m.index);
-  for (const m of code.matchAll(new RegExp(`${ENV}(?:\\?\\.)?\\[\\s*(['"\`])(${NAME})\\1\\s*\\]`, 'g'))) {
-    add(m[2], m.index);
+  for (const pattern of [DOT_READ, BRACKET_READ]) {
+    for (const m of code.matchAll(pattern)) add(m.groups.name, m.index);
   }
   for (const { name, index } of destructuredNames(code)) add(name, index);
   return usages;
