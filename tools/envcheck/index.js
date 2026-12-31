@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createResolver, findImports } from './imports.js';
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'coverage']);
-const SOURCE_FILE = /\.(js|jsx|ts|tsx|mjs|cjs|mts|cts|vue|svelte)$/;
+const SOURCE_FILE = /\.(js|jsx|ts|tsx|mjs|cjs|mts|cts|vue|svelte|prisma)$/;
 const NAME = '[A-Za-z_$][\\w$]*';
 const ENV = '(?:process\\.env|import\\.meta\\.env)';
 
@@ -146,8 +146,30 @@ const BRACKET_READ = new RegExp(
   'g',
 );
 
-/** Find environment variables read in a piece of source code. */
-export function findUsages(source) {
+const PRISMA_CONFIG_IMPORT = /\bimport\s*\{([^}]*)\}\s*from\s*(['"])prisma\/config\2/g;
+
+/** The names Prisma's env() helper goes by: `env` in a schema, or whatever a config file imports it as. */
+function prismaHelpers(code, isSchema) {
+  if (isSchema) return ['env'];
+  return Array.from(code.matchAll(PRISMA_CONFIG_IMPORT), ([, list]) => {
+    const helper = list.split(',').map((s) => s.trim().split(/\s+as\s+/)).find(([name]) => name === 'env');
+    return helper?.at(-1);
+  }).filter(Boolean);
+}
+
+/** Find names in Prisma calls like env("DATABASE_URL") and env<Env>('DATABASE_URL') */
+function prismaNames(code, isSchema) {
+  return prismaHelpers(code, isSchema).flatMap((helper) => {
+    const call = new RegExp(
+      `(?<![\\w$.])${helper.replaceAll('$', '\\$')}\\s*(?:<[^<>()]*>\\s*)?\\(\\s*(['"\`])(?<name>${NAME})\\1\\s*,?\\s*\\)`,
+      'g',
+    );
+    return Array.from(code.matchAll(call), (m) => ({ name: m.groups.name, index: m.index }));
+  });
+}
+
+/** Find environment variables read in a piece of source code, or in a Prisma schema. */
+export function findUsages(source, { prismaSchema = false } = {}) {
   const code = blankComments(source);
   const usages = [];
   const add = (name, index) =>
@@ -157,6 +179,7 @@ export function findUsages(source) {
     for (const m of code.matchAll(pattern)) add(m.groups.name, m.index);
   }
   for (const { name, index } of destructuredNames(code)) add(name, index);
+  for (const { name, index } of prismaNames(code, prismaSchema)) add(name, index);
   return usages;
 }
 
@@ -228,7 +251,7 @@ export async function check(dir, { example = '.env.example', ignore = [] } = {})
 
   for (const [file, source] of sources) {
     const client = inBrowser.get(file);
-    for (const { name, line } of findUsages(source)) {
+    for (const { name, line } of findUsages(source, { prismaSchema: file.endsWith('.prisma') })) {
       if (ignored.has(name)) continue;
       const location = `${path.relative(root, file)}:${line}`;
       if (!used.has(name)) used.set(name, []);

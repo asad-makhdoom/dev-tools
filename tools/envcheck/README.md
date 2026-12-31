@@ -25,6 +25,8 @@ Read in client code without NEXT_PUBLIC_ (undefined in the browser):
 | `--strict` | Also fail on unused variables |
 | `--json` | Print JSON |
 
+Besides `process.env` and `import.meta.env`, it understands Prisma's `env("DATABASE_URL")`, both in `.prisma` files and in config files that import `env` from `prisma/config`.
+
 It exits with 0 when there are no problems, 1 when there are and 2 when it couldn't run, so it works as a CI step.
 
 ## Limits

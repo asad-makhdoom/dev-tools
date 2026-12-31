@@ -114,6 +114,26 @@ test('does not mistake strings, templates, regexes or JSX text for comments', ()
   }
 });
 
+test('finds env() calls in Prisma schemas', () => {
+  const schema = `datasource db {
+  url       = env("A") // was env("OLD")
+  directUrl = env( "B" )
+}
+/// Don't use env("OLD")
+model User { name String @default("env") }`;
+  assert.deepEqual(findUsages(schema, { prismaSchema: true }), [
+    { name: 'A', line: 2 },
+    { name: 'B', line: 3 },
+  ]);
+});
+
+test('finds env() calls only when env comes from prisma/config', () => {
+  assert.deepEqual(names(`import { defineConfig, env } from 'prisma/config';\nenv('A'); env<Env>("B"); x.env('C');`), ['A', 'B']);
+  assert.deepEqual(names(`import {\n  env as $e,\n} from "prisma/config";\n$e('A'); env('B');`), ['A']);
+  assert.deepEqual(names(`import { defineConfig } from 'prisma/config';\nenv('A');`), []);
+  assert.deepEqual(names(`import { env } from './env';\nenv('A');`), []);
+});
+
 test('parses names from env files', () => {
   assert.deepEqual([...parseEnvNames('# X=1\nA=1\r\nexport B = 2\n\nC=')], ['A', 'B', 'C']);
 });
@@ -141,6 +161,18 @@ test('reports missing and unused variables, skipping node_modules', async (t) =>
   assert.deepEqual(await check(dir), {
     missing: [{ name: 'DB_URL', locations: [`${path.join('src', 'app.js')}:2`] }],
     unused: ['OLD'],
+    notPublic: [],
+  });
+});
+
+test('checks Prisma schemas along with the code', async (t) => {
+  const dir = await project(t, {
+    '.env.example': 'DATABASE_URL=\n',
+    'prisma/schema.prisma': 'datasource db {\n  url = env("DATABASE_URL")\n  directUrl = env("DIRECT_URL")\n}',
+  });
+  assert.deepEqual(await check(dir), {
+    missing: [{ name: 'DIRECT_URL', locations: [`${path.join('prisma', 'schema.prisma')}:3`] }],
+    unused: [],
     notPublic: [],
   });
 });
