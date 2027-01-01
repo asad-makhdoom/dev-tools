@@ -80,8 +80,8 @@ test('ignores braces that are not destructuring the environment', () => {
 
 test('gives each destructured variable its own line', () => {
   assert.deepEqual(findUsages('const {\n  PORTAL,\n  PORT,\n} = process.env;'), [
-    { name: 'PORTAL', line: 2 },
-    { name: 'PORT', line: 3 },
+    { name: 'PORTAL', line: 2, destructured: true },
+    { name: 'PORT', line: 3, destructured: true },
   ]);
 });
 
@@ -162,6 +162,7 @@ test('reports missing and unused variables, skipping node_modules', async (t) =>
     missing: [{ name: 'DB_URL', locations: [`${path.join('src', 'app.js')}:2`] }],
     unused: ['OLD'],
     notPublic: [],
+    notInlined: [],
   });
 });
 
@@ -174,6 +175,7 @@ test('checks Prisma schemas along with the code', async (t) => {
     missing: [{ name: 'DIRECT_URL', locations: [`${path.join('prisma', 'schema.prisma')}:3`] }],
     unused: [],
     notPublic: [],
+    notInlined: [],
   });
 });
 
@@ -191,6 +193,30 @@ test('flags server-only variables in Next.js client files', async (t) => {
   const { missing, unused, notPublic } = await check(dir);
   assert.deepEqual([missing, unused], [[], []]);
   assert.deepEqual(notPublic, [{ name: 'API_KEY', location: `${path.join('app', 'form.tsx')}:3` }]);
+});
+
+test('flags public variables that client code destructures', async (t) => {
+  const dir = await project(t, {
+    '.env.example': 'NEXT_PUBLIC_A=\nNEXT_PUBLIC_B=\nNEXT_PUBLIC_C=\nKEY=\n',
+    'app/form.tsx': `'use client';
+import '../lib/b';
+const { NEXT_PUBLIC_A: a = 'x', KEY } = process.env;
+process.env.NEXT_PUBLIC_A; process.env['NEXT_PUBLIC_B'];
+const { NEXT_PUBLIC_C } = import.meta.env;`,
+    'app/page.tsx': 'const { NEXT_PUBLIC_C } = process.env;',
+    'lib/b.ts': 'export const f = ({ NEXT_PUBLIC_B } = process.env) => NEXT_PUBLIC_B;',
+  });
+  const form = path.join('app', 'form.tsx');
+  assert.deepEqual(await check(dir), {
+    missing: [],
+    unused: [],
+    notPublic: [{ name: 'KEY', location: `${form}:3` }],
+    notInlined: [
+      { name: 'NEXT_PUBLIC_A', location: `${form}:3` },
+      { name: 'NEXT_PUBLIC_B', location: `${path.join('lib', 'b.ts')}:1`, usedBy: form },
+    ],
+  });
+  assert.deepEqual((await check(dir, { ignore: ['NEXT_PUBLIC_A', 'NEXT_PUBLIC_B'] })).notInlined, []);
 });
 
 test('finds imports, leaving out type-only ones', () => {
@@ -306,4 +332,7 @@ test('CLI exit codes', async (t) => {
   assert.equal(run(dir), 1);
   assert.equal(run(dir, '--ignore', 'B'), 0);
   assert.equal(run(dir, '--example', 'nope'), 2);
+  await writeFile(path.join(dir, 'b.js'), `'use client';\nconst { NEXT_PUBLIC_C } = process.env;`);
+  await writeFile(path.join(dir, '.env.example'), 'A=\nNEXT_PUBLIC_C=\n');
+  assert.equal(run(dir), 1);
 });

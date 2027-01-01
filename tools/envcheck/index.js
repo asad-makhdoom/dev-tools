@@ -108,7 +108,7 @@ function skipSpace(code, i) {
 
 const PATTERN_START = /(?:\b(?:const|let|var)|[(,])\s*\{/g;
 const PATTERN_KEY = new RegExp(`\\s*(?:\\.\\.\\.\\s*${NAME}|(['"]?)(${NAME})\\1)\\s*(?=[,:=}])`, 'y');
-const FROM_ENV = new RegExp(`=\\s*${ENV}(?![\\w$.?\\[])`, 'y');
+const FROM_ENV = new RegExp(`=\\s*(${ENV})(?![\\w$.?\\[])`, 'y');
 
 /** Find names in patterns like const { PORT, DB_URL: url, HOST = 'localhost' }: Env = process.env */
 function destructuredNames(code) {
@@ -132,7 +132,8 @@ function destructuredNames(code) {
     i = skipSpace(code, i + 1);
     if (code[i] === ':') i = skipTo(code, i + 1, '=,;', '([{<', ')]}>');
     FROM_ENV.lastIndex = i;
-    if (FROM_ENV.test(code)) found.push(...names);
+    const env = FROM_ENV.exec(code)?.[1];
+    if (env) found.push(...names.map((entry) => ({ ...entry, fromProcess: env === 'process.env' })));
   }
   return found;
 }
@@ -168,17 +169,22 @@ function prismaNames(code, isSchema) {
   });
 }
 
-/** Find environment variables read in a piece of source code, or in a Prisma schema. */
+/**
+ * Find environment variables read in a piece of source code, or in a Prisma schema.
+ * Those destructured from process.env are marked, as Next.js can't inline them.
+ */
 export function findUsages(source, { prismaSchema = false } = {}) {
   const code = blankComments(source);
   const usages = [];
-  const add = (name, index) =>
-    usages.push({ name, line: code.slice(0, index).split('\n').length });
+  const add = (name, index, extra) =>
+    usages.push({ name, line: code.slice(0, index).split('\n').length, ...extra });
 
   for (const pattern of [DOT_READ, BRACKET_READ]) {
     for (const m of code.matchAll(pattern)) add(m.groups.name, m.index);
   }
-  for (const { name, index } of destructuredNames(code)) add(name, index);
+  for (const { name, index, fromProcess } of destructuredNames(code)) {
+    add(name, index, fromProcess && { destructured: true });
+  }
   for (const { name, index } of prismaNames(code, prismaSchema)) add(name, index);
   return usages;
 }
@@ -243,6 +249,7 @@ export async function check(dir, { example = '.env.example', ignore = [] } = {})
   const ignored = new Set([...BUILT_IN, ...ignore]);
   const used = new Map();
   const notPublic = [];
+  const notInlined = [];
 
   const root = path.resolve(dir);
   const sources = new Map();
@@ -251,24 +258,27 @@ export async function check(dir, { example = '.env.example', ignore = [] } = {})
 
   for (const [file, source] of sources) {
     const client = inBrowser.get(file);
-    for (const { name, line } of findUsages(source, { prismaSchema: file.endsWith('.prisma') })) {
+    for (const { name, line, destructured } of findUsages(source, { prismaSchema: file.endsWith('.prisma') })) {
       if (ignored.has(name)) continue;
       const location = `${path.relative(root, file)}:${line}`;
       if (!used.has(name)) used.set(name, []);
       used.get(name).push(location);
-      // Next.js leaves these undefined in the browser.
-      if (client && !name.startsWith('NEXT_PUBLIC_')) {
-        notPublic.push({ name, location, ...(client !== file && { usedBy: path.relative(root, client) }) });
-      }
+      if (!client) continue;
+      // Next.js leaves these undefined in the browser: it only replaces public
+      // variables, and only where they are written out as process.env.NAME.
+      const problems = !name.startsWith('NEXT_PUBLIC_') ? notPublic : destructured ? notInlined : null;
+      problems?.push({ name, location, ...(client !== file && { usedBy: path.relative(root, client) }) });
     }
   }
 
+  const byLocation = (a, b) => a.location.localeCompare(b.location);
   return {
     missing: [...used]
       .filter(([name]) => !documented.has(name))
       .map(([name, locations]) => ({ name, locations: locations.sort() }))
       .sort((a, b) => a.name.localeCompare(b.name)),
     unused: [...documented].filter((name) => !used.has(name) && !ignored.has(name)).sort(),
-    notPublic: notPublic.sort((a, b) => a.location.localeCompare(b.location)),
+    notPublic: notPublic.sort(byLocation),
+    notInlined: notInlined.sort(byLocation),
   };
 }

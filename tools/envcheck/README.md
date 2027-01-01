@@ -5,6 +5,7 @@ Keeps `.env.example` honest. It scans a project's source and reports:
 - **missing**: variables the code reads but the example file doesn't list
 - **unused**: variables the example lists but nothing reads
 - **not public**: variables without the `NEXT_PUBLIC_` prefix read in a Next.js `'use client'` file or a file it imports, where they are `undefined` in the browser
+- **not inlined**: `NEXT_PUBLIC_` variables that such a file destructures, as in `const { NEXT_PUBLIC_URL } = process.env`. Next.js only replaces reads written out as `process.env.NEXT_PUBLIC_URL`, so these are `undefined` in the browser too
 
 ```sh
 node tools/envcheck/cli.js ../my-app
@@ -16,6 +17,8 @@ Missing from the example file:
 Read in client code without NEXT_PUBLIC_ (undefined in the browser):
   API_URL  (app/contact/form.tsx:12)
   API_KEY  (lib/api.ts:3, used by app/contact/form.tsx)
+Destructured in client code (undefined in the browser, write process.env.NAME):
+  NEXT_PUBLIC_URL  (app/share.tsx:5)
 ```
 
 | Option | Meaning |
