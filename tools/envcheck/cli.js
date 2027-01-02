@@ -7,7 +7,7 @@ const HELP = `Usage: envcheck [dir] [options]
 Finds environment variables your code reads but .env.example doesn't list,
 and variables that are undefined in the browser because a Next.js
 'use client' file, or a file it imports, reads them without the
-NEXT_PUBLIC_ prefix or by destructuring process.env.
+NEXT_PUBLIC_ prefix or in a way Next.js can't inline.
 
 Options:
   --example <file>  example file, relative to dir (default: .env.example)
@@ -52,7 +52,7 @@ try {
         }
       };
       printClient('Read in client code without NEXT_PUBLIC_ (undefined in the browser):', notPublic);
-      printClient('Destructured in client code (undefined in the browser, write process.env.NAME):', notInlined);
+      printClient('Not inlined in client code (undefined in the browser, write process.env.NAME):', notInlined);
       if (![missing, unused, notPublic, notInlined].some((list) => list.length)) console.log('Everything is in sync.');
     }
     if (missing.length || notPublic.length || notInlined.length || (values.strict && unused.length)) process.exitCode = 1;

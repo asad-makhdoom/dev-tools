@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { blankComments } from './index.js';
+import { blankComments } from './lexer.js';
 
 const EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
 const FROM = /\b(?:import|export)\b((?:(?!\b(?:import|export)\b)[\w$*\s{},])*?)\bfrom\s*(['"])([^'"\n]+)\2/g;

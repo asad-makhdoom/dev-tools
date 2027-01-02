@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { blankComments, check, findUsages, isClientFile, parseEnvNames } from './index.js';
+import { check, findUsages, isClientFile, parseEnvNames } from './index.js';
 import { findImports } from './imports.js';
+import { blankComments } from './lexer.js';
 
 const CLI = fileURLToPath(new URL('./cli.js', import.meta.url));
 const names = (source) => findUsages(source).map((u) => u.name);
@@ -78,10 +79,44 @@ test('ignores braces that are not destructuring the environment', () => {
   }
 });
 
+test('finds variables read through an alias of the environment', () => {
+  for (const source of [
+    `const env = process.env; env.A; env['B'];`,
+    'let env: NodeJS.ProcessEnv = process.env;\nconst { A, B: b } = env;',
+    'const $e = process.env ?? {}; $e?.A; [...$e.B];',
+    'const x = 1, env = process.env; `${env.A}/env.X`; x / env.B;',
+    `import { argv, env } from 'node:process';\nenv.A; env.B;`,
+    `import process, { env as e } from "process";\ne.A; e.B; env.X;`,
+    `const { env: e } = require('process'); e.A; e.B;`,
+    'const { env } = process; env.A; env.B;',
+    'function load(env: Env = process.env): Config { return { a: env.A, b: env.B }; } env.X;',
+    'const load = (x, env = process.env) => x(env.A, env.B); env.X;',
+  ]) {
+    assert.deepEqual(names(source), ['A', 'B'], source);
+  }
+});
+
+test('follows an alias only where it is in scope', () => {
+  for (const source of [
+    'function f() { const env = process.env; } env.X;',
+    'const env = process.env;\nexport default { fetch(request, env) { return env.X; } };',
+    'const env = process.env;\nconst f = (env: Env) => env.X, g = env => env.X;',
+    'const env = process.env;\n{ const env = load(); env.X; }',
+    'const env = process.env === other; env.X;',
+    'const env = process.env;\nconfig.env.X; this.#env.X; myenv.X;',
+    `const env = process.env;\nimport './env.js'; 'see env.X'; // env.X`,
+    `const env = process.env; env.X = 'x'; delete env.X;`,
+    `import { env } from './env';\nenv.X;`,
+  ]) {
+    assert.deepEqual(names(source), [], source);
+  }
+  assert.deepEqual(names('const env = process.env;\nif (env) { env.A; }\nrun(x, env);\nenv.B;'), ['A', 'B']);
+});
+
 test('gives each destructured variable its own line', () => {
   assert.deepEqual(findUsages('const {\n  PORTAL,\n  PORT,\n} = process.env;'), [
-    { name: 'PORTAL', line: 2, destructured: true },
-    { name: 'PORT', line: 3, destructured: true },
+    { name: 'PORTAL', line: 2, indirect: true },
+    { name: 'PORT', line: 3, indirect: true },
   ]);
 });
 
@@ -217,6 +252,31 @@ const { NEXT_PUBLIC_C } = import.meta.env;`,
     ],
   });
   assert.deepEqual((await check(dir, { ignore: ['NEXT_PUBLIC_A', 'NEXT_PUBLIC_B'] })).notInlined, []);
+});
+
+test('flags public variables only for aliases that Next.js does not see through', async (t) => {
+  const flagged = async (code) => {
+    const dir = await project(t, { '.env.example': 'NEXT_PUBLIC_A=\n', 'a.tsx': `'use client';\n${code}` });
+    const { missing, unused, notInlined } = await check(dir);
+    assert.deepEqual([missing, unused], [[], []], code);
+    return notInlined.length === 1;
+  };
+  for (const code of [
+    'const env = process.env; env.NEXT_PUBLIC_A;',
+    `const env = process.env as Env; env?.['NEXT_PUBLIC_A'];`,
+    'const env = import.meta.env; const { NEXT_PUBLIC_A } = env;',
+  ]) {
+    assert.ok(!(await flagged(code)), code);
+  }
+  for (const code of [
+    'const env = process.env; const { NEXT_PUBLIC_A } = env;',
+    'const env = process.env ?? {}; env.NEXT_PUBLIC_A;',
+    'const url = (env = process.env) => env.NEXT_PUBLIC_A;',
+    'const { env } = process; env.NEXT_PUBLIC_A;',
+    `import { env } from 'process'; env.NEXT_PUBLIC_A;`,
+  ]) {
+    assert.ok(await flagged(code), code);
+  }
 });
 
 test('finds imports, leaving out type-only ones', () => {
